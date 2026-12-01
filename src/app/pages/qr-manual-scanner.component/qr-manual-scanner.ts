@@ -27,6 +27,8 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
   @ViewChild('qrVideo') qrVideo?: ElementRef<HTMLVideoElement>;
   @ViewChild('qrCanvas') qrCanvas?: ElementRef<HTMLCanvasElement>;
 
+  private readonly backendBaseUrl = 'https://volback-production.up.railway.app';
+
   facingMode: 'environment' | 'user' = 'environment';
   camaraActiva = false;
   codigoIngresado = '';
@@ -65,12 +67,34 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
     }
   }
 
-  private obtenerJsQR(): ((data: Uint8ClampedArray, width: number, height: number, options?: any) => { data: string } | null) | null {
+  private obtenerJsQR():
+    | ((data: Uint8ClampedArray, width: number, height: number, options?: any) => { data: string } | null)
+    | null {
     const mod: any = jsQRModule;
     if (typeof mod === 'function') return mod;
     if (mod && typeof mod.default === 'function') return mod.default;
     if (mod && mod.default && typeof mod.default.default === 'function') return mod.default.default;
     return null;
+  }
+
+  private normalizarUrlManual(url?: string): string {
+    const raw = (url || '').trim();
+    if (!raw) return '';
+
+    // Reemplaza http://localhost:PUERTO o http://127.0.0.1:PUERTO por el host de Railway
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(raw)) {
+      return raw.replace(
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i,
+        this.backendBaseUrl
+      );
+    }
+
+    // Si viene como ruta relativa (ej. "/uploads/manual.pdf"), le antepone el dominio del backend
+    if (raw.startsWith('/')) {
+      return `${this.backendBaseUrl}${raw}`;
+    }
+
+    return raw;
   }
 
   async iniciarCamaraQr(): Promise<void> {
@@ -325,7 +349,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
             prod?.notas_instalacion ||
             prod?.description ||
             `Guía técnica y de uso para ${nombreProd}.`,
-          manualUrl: manualBD?.manualUrl || '',
+          manualUrl: this.normalizarUrlManual(manualBD?.manualUrl),
           fileName: manualBD?.fileName || null,
           pasos: [
             'Verifica que el vehículo esté apagado y la batería desconectada antes de intervenir.',
