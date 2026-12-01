@@ -72,38 +72,80 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.estadoTipo = 'error';
-      this.estadoMensaje = 'Este navegador no soporta acceso a la cámara. Puedes ingresar o simular el código QR abajo.';
+      this.estadoMensaje =
+        'Este navegador no soporta acceso a la cámara. Puedes ingresar o simular el código QR abajo.';
       return;
     }
 
     try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: this.facingMode } },
-        audio: false
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: this.facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false
+        });
+      }
 
+      this.mediaStream = stream;
       this.camaraActiva = true;
+
+      // Espera dos cuadros de animación para asegurar que el *ngIf="camaraActiva" haya montado #qrVideo
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      const video = this.qrVideo?.nativeElement;
+      if (!video) {
+        this.estadoTipo = 'error';
+        this.estadoMensaje = 'No se encontró el elemento de video en la vista.';
+        return;
+      }
+
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
+      video.srcObject = this.mediaStream;
+
+      if (video.readyState < 1) {
+        await new Promise<void>((resolve) => {
+          const onLoaded = () => {
+            video.removeEventListener('loadedmetadata', onLoaded);
+            resolve();
+          };
+          video.addEventListener('loadedmetadata', onLoaded);
+          window.setTimeout(() => {
+            video.removeEventListener('loadedmetadata', onLoaded);
+            resolve();
+          }, 1500);
+        });
+      }
+
+      await video.play();
+
       this.estadoTipo = 'success';
       this.estadoMensaje = `Permiso concedido (${this.facingMode === 'environment' ? 'cámara trasera' : 'cámara frontal'}). Enfoca el código QR.`;
-
-      setTimeout(() => {
-        const video = this.qrVideo?.nativeElement;
-        if (video && this.mediaStream) {
-          video.srcObject = this.mediaStream;
-          video.play().catch(() => {});
-          this.iniciarDeteccion();
-        }
-      }, 80);
+      this.iniciarDeteccion();
     } catch (error: any) {
-      this.camaraActiva = false;
+      this.detenerCamaraQr();
       this.estadoTipo = 'error';
 
       if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
-        this.estadoMensaje = 'Permiso de cámara denegado. Habilítalo en el navegador o introduce el código manualmente.';
+        this.estadoMensaje =
+          'Permiso de cámara denegado. Habilítalo en el navegador o introduce el código manualmente.';
       } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
         this.estadoMensaje = 'No se encontró ninguna cámara disponible en este dispositivo.';
       } else {
-        this.estadoMensaje = 'No se pudo abrir la cámara. Verifica los permisos o escribe el código del producto.';
+        this.estadoMensaje = `Error al iniciar cámara (${error?.name || 'Error'}: ${error?.message || 'sin detalle'}).`;
       }
     }
   }
@@ -206,7 +248,8 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
     const limpio = (rawValue || '').trim();
     if (!limpio) {
       this.estadoTipo = 'error';
-      this.estadoMensaje = 'No se detectó ningún código QR válido. Intenta enfocar de nuevo o escribe el código.';
+      this.estadoMensaje =
+        'No se detectó ningún código QR válido. Intenta enfocar de nuevo o escribe el código.';
       this.manualActual = null;
       return;
     }
