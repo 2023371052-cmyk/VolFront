@@ -71,8 +71,8 @@
       <span>{{ estadoMensaje }}</span>
     </div>
 
-    <!-- Visor en vivo de la cámara -->
-    <div *ngIf="camaraActiva" class="qr-video-box">
+    <!-- Visor en vivo de la cámara (siempre en DOM para evitar ViewChild nulo) -->
+    <div [hidden]="!camaraActiva" class="qr-video-box">
       <video #qrVideo class="qr-video" autoplay playsinline muted></video>
       <canvas #qrCanvas class="qr-canvas"></canvas>
       <div class="qr-frame">

@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import * as jsQRModule from 'jsqr';
-import { VoltexApiService } from '../../services/voltex-api.service'; // Ajusta la ruta si difiere
+import { VoltexApiService } from '../../services/voltex-api.service';
 
 interface ManualProducto {
   productoId: string | number;
@@ -41,11 +41,11 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
 
   constructor(
     private voltexApi: VoltexApiService,
-    private route: ActivatedRoute
+    private route: ActivatedRoute,
+    private cdr: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
-    // Cargamos productos para poder resolver SKU o nombre a su productId si el QR no trae el ID directo
     this.voltexApi.getProductos().subscribe({
       next: (res: any) => {
         this.productosCache = Array.isArray(res) ? res : res?.data || [];
@@ -55,7 +55,6 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       }
     });
 
-    // Si entran por ruta /manual/:productId o /manual/:id
     const idParam =
       this.route.snapshot.paramMap.get('productId') ||
       this.route.snapshot.paramMap.get('id');
@@ -69,11 +68,13 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
     this.detenerCamaraQr();
     this.estadoTipo = 'info';
     this.estadoMensaje = `Solicitando permiso para la ${this.facingMode === 'environment' ? 'cámara trasera' : 'cámara frontal'}...`;
+    this.cdr.detectChanges();
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.estadoTipo = 'error';
       this.estadoMensaje =
         'Este navegador no soporta acceso a la cámara. Puedes ingresar o simular el código QR abajo.';
+      this.cdr.detectChanges();
       return;
     }
 
@@ -97,15 +98,13 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
 
       this.mediaStream = stream;
       this.camaraActiva = true;
-
-      // Espera dos cuadros de animación para asegurar que el *ngIf="camaraActiva" haya montado #qrVideo
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      this.cdr.detectChanges();
 
       const video = this.qrVideo?.nativeElement;
       if (!video) {
         this.estadoTipo = 'error';
         this.estadoMensaje = 'No se encontró el elemento de video en la vista.';
+        this.cdr.detectChanges();
         return;
       }
 
@@ -134,6 +133,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
 
       this.estadoTipo = 'success';
       this.estadoMensaje = `Permiso concedido (${this.facingMode === 'environment' ? 'cámara trasera' : 'cámara frontal'}). Enfoca el código QR.`;
+      this.cdr.detectChanges();
       this.iniciarDeteccion();
     } catch (error: any) {
       this.detenerCamaraQr();
@@ -147,6 +147,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       } else {
         this.estadoMensaje = `Error al iniciar cámara (${error?.name || 'Error'}: ${error?.message || 'sin detalle'}).`;
       }
+      this.cdr.detectChanges();
     }
   }
 
@@ -210,7 +211,6 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
   private resolverProductId(rawValue: string): number | null {
     const limpio = rawValue.trim();
 
-    // Si el QR contiene una URL con /manual/12 o ?productId=12
     const matchRuta = limpio.match(/\/manual\/(\d+)/i);
     if (matchRuta) {
       return Number(matchRuta[1]);
@@ -228,12 +228,10 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       // Ignora URL mal formada
     }
 
-    // Si es un número directo (ej. "1" o "12")
     if (/^\d+$/.test(limpio)) {
       return Number(limpio);
     }
 
-    // Si es SKU o nombre del producto, buscamos su id en productosCache
     const term = limpio.toLowerCase();
     const prod = this.productosCache.find((item: any) => {
       const matchSku = String(item?.sku ?? '').toLowerCase() === term;
@@ -303,6 +301,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
 
         this.estadoTipo = 'success';
         this.estadoMensaje = `QR leído correctamente. Manual encontrado para "${nombreProd}".`;
+        this.cdr.detectChanges();
       },
       error: (err: any) => {
         this.manualActual = null;
@@ -311,6 +310,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
           err?.status === 404
             ? `No hay un manual registrado en la base de datos para el producto #${productId}.`
             : `Error al consultar el manual del producto #${productId}.`;
+        this.cdr.detectChanges();
       }
     });
   }
