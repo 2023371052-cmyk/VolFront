@@ -38,6 +38,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
   private mediaStream: MediaStream | null = null;
   private scanTimer: number | null = null;
   private productosCache: any[] = [];
+  private detectandoFrame = false;
 
   constructor(
     private voltexApi: VoltexApiService,
@@ -62,6 +63,14 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       this.codigoIngresado = idParam;
       this.procesarCodigo(idParam, false);
     }
+  }
+
+  private obtenerJsQR(): ((data: Uint8ClampedArray, width: number, height: number, options?: any) => { data: string } | null) | null {
+    const mod: any = jsQRModule;
+    if (typeof mod === 'function') return mod;
+    if (mod && typeof mod.default === 'function') return mod.default;
+    if (mod && mod.default && typeof mod.default.default === 'function') return mod.default.default;
+    return null;
   }
 
   async iniciarCamaraQr(): Promise<void> {
@@ -156,6 +165,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       window.clearInterval(this.scanTimer);
       this.scanTimer = null;
     }
+    this.detectandoFrame = false;
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((track) => track.stop());
       this.mediaStream = null;
@@ -169,43 +179,64 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
   private iniciarDeteccion(): void {
     const BarcodeDetectorApi = (window as any).BarcodeDetector;
     const detector = BarcodeDetectorApi ? new BarcodeDetectorApi({ formats: ['qr_code'] }) : null;
-    const jsQR: any = (jsQRModule as any).default || jsQRModule;
+    const jsQR = this.obtenerJsQR();
 
     this.scanTimer = window.setInterval(async () => {
+      if (this.detectandoFrame || !this.camaraActiva) return;
+
       const video = this.qrVideo?.nativeElement;
       const canvas = this.qrCanvas?.nativeElement;
-      if (!video || video.readyState < 2 || !canvas) return;
-
-      if (detector) {
-        try {
-          const codigos = await detector.detect(video);
-          if (codigos && codigos.length > 0 && codigos[0].rawValue) {
-            const valor = String(codigos[0].rawValue).trim();
-            this.codigoIngresado = valor;
-            this.procesarCodigo(valor, true);
-            return;
-          }
-        } catch {
-          // Continúa hacia fallback jsQR
-        }
+      if (!video || video.readyState < 2 || !canvas || !video.videoWidth || !video.videoHeight) {
+        return;
       }
 
-      if (video.videoWidth && video.videoHeight && typeof jsQR === 'function') {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const resultadoQr = jsQR(imageData.data, imageData.width, imageData.height);
-          if (resultadoQr?.data) {
-            const valor = String(resultadoQr.data).trim();
-            this.codigoIngresado = valor;
-            this.procesarCodigo(valor, true);
+      this.detectandoFrame = true;
+      try {
+        if (detector) {
+          try {
+            const codigos = await detector.detect(video);
+            if (codigos && codigos.length > 0 && codigos[0].rawValue) {
+              const valor = String(codigos[0].rawValue).trim();
+              if (valor) {
+                this.codigoIngresado = valor;
+                this.cdr.detectChanges();
+                this.procesarCodigo(valor, true);
+                return;
+              }
+            }
+          } catch {
+            // Continúa hacia fallback jsQR
           }
         }
+
+        if (jsQR) {
+          const maxWidth = 640;
+          const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+          canvas.width = Math.round(video.videoWidth * scale);
+          canvas.height = Math.round(video.videoHeight * scale);
+
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const resultadoQr = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: 'attemptBoth'
+            });
+
+            if (resultadoQr?.data) {
+              const valor = String(resultadoQr.data).trim();
+              if (valor) {
+                this.codigoIngresado = valor;
+                this.cdr.detectChanges();
+                this.procesarCodigo(valor, true);
+              }
+            }
+          }
+        }
+      } finally {
+        this.detectandoFrame = false;
       }
-    }, 400);
+    }, 300);
   }
 
   private resolverProductId(rawValue: string): number | null {
@@ -247,8 +278,9 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
     if (!limpio) {
       this.estadoTipo = 'error';
       this.estadoMensaje =
-        'No se detectó ningún código QR válido. Intenta enfocar de nuevo o escribe el código.';
+        'Escribe o escanea un código QR (ID de producto, SKU o nombre) para consultar el manual.';
       this.manualActual = null;
+      this.cdr.detectChanges();
       return;
     }
 
@@ -257,6 +289,7 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
       this.estadoTipo = 'error';
       this.estadoMensaje = `No se pudo identificar un ID de producto válido para "${limpio}".`;
       this.manualActual = null;
+      this.cdr.detectChanges();
       return;
     }
 
@@ -264,11 +297,13 @@ export class QrManualScannerComponent implements OnInit, OnDestroy {
     if (!apiAny.getManualPorProducto) {
       this.estadoTipo = 'error';
       this.estadoMensaje = 'Falta el método getManualPorProducto en VoltexApiService.';
+      this.cdr.detectChanges();
       return;
     }
 
     this.estadoTipo = 'info';
     this.estadoMensaje = `Consultando manual del producto #${productId}...`;
+    this.cdr.detectChanges();
 
     apiAny.getManualPorProducto(productId).subscribe({
       next: (manualBD: any) => {
